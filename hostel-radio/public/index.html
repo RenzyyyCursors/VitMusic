@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Hostel Radio</title>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: sans-serif; max-width: 520px; margin: 2rem auto; padding: 1rem; background: #0f0f0f; color: #eee; }
+    h2 { margin-bottom: 4px; }
+    #trackname { color: #aaa; margin-bottom: 1rem; }
+    audio { width: 100%; margin-bottom: 1rem; }
+    .row { display: flex; gap: 8px; margin-bottom: 1rem; }
+    input { flex: 1; padding: 10px; border-radius: 6px; border: 1px solid #333; background: #1a1a1a; color: #eee; font-size: 14px; }
+    button { padding: 10px 14px; border-radius: 6px; border: none; background: #7c3aed; color: white; cursor: pointer; font-size: 14px; }
+    button:hover { background: #6d28d9; }
+    .ctrl { background: #222; }
+    .ctrl:hover { background: #333; }
+    #queue { list-style: none; padding: 0; margin: 0; }
+    #queue li { padding: 10px 12px; border-radius: 6px; margin-bottom: 6px; background: #1a1a1a; font-size: 14px; color: #bbb; }
+    #queue li.active { background: #2d1f4e; color: #c4b5fd; font-weight: 500; }
+    #queue li.loading { color: #666; font-style: italic; }
+    #status { font-size: 13px; color: #666; margin-bottom: 8px; min-height: 18px; }
+  </style>
+</head>
+<body>
+  <h2>🎵 Hostel Radio</h2>
+  <div id="trackname">Nothing playing</div>
+  <audio id="player" controls preload="auto"></audio>
+
+  <div class="row">
+    <input id="yturl" placeholder="Paste YouTube URL..." onkeydown="if(e.key==='Enter')addToQueue()"/>
+    <button onclick="addToQueue()">Add</button>
+  </div>
+  <div id="status"></div>
+
+  <div class="row">
+    <button class="ctrl" onclick="fetch('/prev',{method:'POST'})">⏮ Prev</button>
+    <button class="ctrl" onclick="fetch('/next',{method:'POST'})">⏭ Next</button>
+  </div>
+
+  <ol id="queue"></ol>
+
+  <script>
+    const socket = io();
+    const player = document.getElementById('player');
+    let currentQueue = [];
+    let currentIdx = 0;
+
+    function startStream(elapsed) {
+      player.src = '/stream?t=' + Date.now();
+      player.load();
+      player.oncanplay = () => {
+        player.currentTime = Math.max(0, elapsed + 0.2);
+        player.play().catch(() => {});
+        player.oncanplay = null;
+      };
+    }
+
+    socket.on('sync', ({ title, elapsed, serverTime, queue }) => {
+      currentQueue = queue;
+      const latency = (Date.now() - serverTime) / 1000;
+      if (title) {
+        document.getElementById('trackname').textContent = '▶ ' + title;
+        startStream(elapsed + latency);
+      }
+      renderQueue();
+    });
+
+    socket.on('play', ({ title, serverTime }) => {
+      const latency = (Date.now() - serverTime) / 1000;
+      document.getElementById('trackname').textContent = '▶ ' + title;
+      startStream(latency);
+    });
+
+    socket.on('queueUpdate', (q) => {
+      currentQueue = q;
+      renderQueue();
+    });
+
+    socket.on('trackReady', (idx) => {
+      document.querySelectorAll('#queue li')[idx]?.classList.remove('loading');
+    });
+
+    function renderQueue() {
+      document.getElementById('queue').innerHTML = currentQueue
+        .map((t, i) => `<li class="${i === currentIdx ? 'active' : ''} ${t === currentQueue[i] ? '' : 'loading'}">${t}</li>`)
+        .join('');
+    }
+
+    function addToQueue() {
+      const input = document.getElementById('yturl');
+      const url = input.value.trim();
+      if (!url) return;
+      document.getElementById('status').textContent = 'Adding to queue...';
+      fetch('/queue', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url })
+      }).then(r => r.json()).then(() => {
+        document.getElementById('status').textContent = 'Added! Downloading in background...';
+        setTimeout(() => document.getElementById('status').textContent = '', 3000);
+      });
+      input.value = '';
+    }
+  </script>
+</body>
+</html>
